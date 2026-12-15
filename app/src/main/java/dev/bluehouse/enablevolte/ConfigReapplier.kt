@@ -15,7 +15,6 @@ import android.telephony.CarrierConfigManager
 import android.telephony.SubscriptionInfo
 import android.util.Log
 import androidx.annotation.RequiresApi
-import androidx.compose.runtime.mutableIntStateOf
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
 import java.io.File
@@ -90,7 +89,7 @@ object ConfigReapplier {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** Bumped on the main thread after each background re-apply, so open pages can reload. */
-    val revision = mutableIntStateOf(0)
+    val revision = AtomicInteger(0)
 
     @Volatile
     private var installed = false
@@ -533,7 +532,7 @@ object ConfigReapplier {
                 if (error != null) {
                     Log.w(TAG, "Re-applying the overrides of subId $subId failed: $error")
                 }
-                revision.intValue++
+                revision.incrementAndGet()
                 // Confirms the re-apply stuck (which resets the guard), even when no later
                 // broadcast arrives.
                 mainHandler.postDelayed({ requestReapply(context, "check after re-apply") }, VERIFY_DELAY_MS)

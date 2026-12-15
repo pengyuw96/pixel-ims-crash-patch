@@ -5,17 +5,6 @@ import android.os.BaseBundle
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.telephony.SubscriptionInfo
-import androidx.compose.animation.AnimatedContentScope
-import androidx.compose.runtime.Composable
-import androidx.navigation.NamedNavArgument
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavDeepLink
-import androidx.navigation.NavGraphBuilder
-import androidx.navigation.compose.ComposeNavigator
-import androidx.navigation.get
-import com.github.kittinunf.fuel.httpGet
-import com.github.kittinunf.fuel.json.responseJson
-import com.github.kittinunf.result.Result
 import rikka.shizuku.Shizuku
 
 enum class ShizukuStatus {
@@ -51,65 +40,6 @@ fun isShizukuPermissionGranted(): Boolean =
 val SubscriptionInfo.uniqueName: String
     get() = "${this.displayName} (SIM ${this.simSlotIndex + 1})"
 
-fun getLatestAppVersion(
-    channel: UpdateChannel,
-    handler: (String) -> Unit,
-) {
-    "https://api.github.com/repos/kyujin-cho/pixel-volte-patch/releases"
-        .httpGet()
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .responseJson { _, _, result ->
-            val tag =
-                when (result) {
-                    is Result.Failure -> null
-                    is Result.Success ->
-                        try {
-                            val array = result.get().array()
-                            val releases =
-                                (0 until array.length()).map { index ->
-                                    val release = array.getJSONObject(index)
-                                    ReleaseInfo(
-                                        tagName = release.getString("tag_name"),
-                                        prerelease = release.optBoolean("prerelease", false),
-                                        draft = release.optBoolean("draft", false),
-                                    )
-                                }
-                            latestTag(releases, channel)
-                        } catch (e: java.lang.Exception) {
-                            null
-                        }
-                }
-            // Called once, outside the try, so a failure in the handler is not retried with a fallback value.
-            handler(tag ?: "0.0.0")
-        }
-}
-
-fun NavGraphBuilder.composable(
-    route: String,
-    label: String,
-    arguments: List<NamedNavArgument> = emptyList(),
-    deepLinks: List<NavDeepLink> = emptyList(),
-    content: @Composable AnimatedContentScope.(@JvmSuppressWildcards NavBackStackEntry) -> Unit,
-) {
-    addDestination(
-        ComposeNavigator.Destination(provider[ComposeNavigator::class], content).apply {
-            this.route = route
-            this.label = label
-            arguments.forEach { (argumentName, argument) ->
-                addArgument(argumentName, argument)
-            }
-            deepLinks.forEach { deepLink ->
-                addDeepLink(deepLink)
-            }
-        },
-    )
-}
-
-/**
- * Creates a new [PersistableBundle] from the specified [Bundle].
- * Will ignore all values that are not persistable, according
- * to [.isPersistableBundleType].
- */
 fun toPersistableBundle(bundle: Bundle): PersistableBundle {
     val persistableBundle = PersistableBundle()
     for (key in bundle.keySet()) {

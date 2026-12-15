@@ -24,7 +24,7 @@ object PrivilegedServiceClient {
      * of the UserService version, and Shizuku replaces a running UserService whose version
      * differs, so a stale service from an older build (same versionCode) is not kept bound.
      */
-    private const val INTERFACE_VERSION = 2
+    private const val INTERFACE_VERSION = 3
 
     @Volatile
     var service: IPrivilegedService? = null

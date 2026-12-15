@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Shizuku constructs its user service outside the application process.
+-keep class dev.bluehouse.enablevolte.PrivilegedService { *; }
+-keep class dev.bluehouse.enablevolte.IPrivilegedService** { *; }
+-keep class dev.bluehouse.enablevolte.BrokerInstrumentation { *; }
+-keep class org.lsposed.hiddenapibypass.** { *; }

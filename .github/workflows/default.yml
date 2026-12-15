@@ -2,6 +2,7 @@ name: default
 
 on:
   push:
+    branches: ['**'] # Lite release tags use the local signing key.
   pull_request:
 permissions:
   pull-requests: write

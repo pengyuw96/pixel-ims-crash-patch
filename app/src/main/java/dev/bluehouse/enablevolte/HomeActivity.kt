@@ -1,351 +1,261 @@
 package dev.bluehouse.enablevolte
 
-import android.content.pm.PackageManager
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.telephony.CarrierConfigManager
 import android.telephony.SubscriptionInfo
-import android.util.Log
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
-import dev.bluehouse.enablevolte.components.OnLifecycleEvent
-import dev.bluehouse.enablevolte.pages.Config
-import dev.bluehouse.enablevolte.pages.CrashReportDetail
-import dev.bluehouse.enablevolte.pages.CrashReportList
-import dev.bluehouse.enablevolte.pages.DumpedConfig
-import dev.bluehouse.enablevolte.pages.Editor
-import dev.bluehouse.enablevolte.pages.Home
-import dev.bluehouse.enablevolte.ui.theme.EnableVoLTETheme
+import android.view.Gravity
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.Shizuku
-import java.lang.IllegalStateException
 
-data class Screen(
-    val route: String,
-    val title: String,
-    val icon: ImageVector,
-    val subId: Int? = null,
-)
+class HomeActivity : Activity() {
+    private lateinit var body: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+    private val ink = Color.rgb(24, 35, 50)
+    private val accent = Color.rgb(0, 100, 91)
+    private val muted = Color.rgb(75, 91, 109)
+    private val refresh = Runnable { render() }
+    private val received = Shizuku.OnBinderReceivedListener { handler.post(refresh) }
+    private val died = Shizuku.OnBinderDeadListener { handler.post(refresh) }
+    private val permission =
+        Shizuku.OnRequestPermissionResultListener { _, _ ->
+            if (isShizukuPermissionGranted()) ConfigReapplier.requestReapply(this, "permission granted")
+            handler.post(refresh)
+        }
 
-// Navigation routes are fixed so that the graph does not depend on the subscription list.
-// A back stack restored after activity recreation must find its destinations before
-// the subscriptions have been loaded again.
-const val HOME_ROUTE = "home"
-const val SUB_ID_ARG = "subId"
-const val CONFIG_ROUTE = "config/{$SUB_ID_ARG}"
-const val CONFIG_DUMP_ROUTE = "config/{$SUB_ID_ARG}/dump"
-const val CONFIG_EDIT_ROUTE = "config/{$SUB_ID_ARG}/edit"
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
-const val REPORTS_ROUTE = "reports"
-const val REPORT_ID_ARG = "reportId"
-const val REPORT_ROUTE = "reports/{$REPORT_ID_ARG}"
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-fun configRoute(subId: Int) = CONFIG_ROUTE.replace("{$SUB_ID_ARG}", subId.toString())
+    private fun card(): LinearLayout =
+        column().apply {
+            background =
+                GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    cornerRadius = dp(20).toFloat()
+                }
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            body.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        }
 
-fun configDumpRoute(subId: Int) = CONFIG_DUMP_ROUTE.replace("{$SUB_ID_ARG}", subId.toString())
+    private fun LinearLayout.label(
+        value: String,
+        size: Int = 15,
+        tint: Int = muted,
+    ) {
+        addView(
+            TextView(this@HomeActivity).apply {
+                text = value
+                textSize = size.toFloat()
+                setTextColor(tint)
+                if (size >= 18) setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(5), 0, dp(5))
+            },
+        )
+    }
 
-fun configEditRoute(subId: Int) = CONFIG_EDIT_ROUTE.replace("{$SUB_ID_ARG}", subId.toString())
+    private fun LinearLayout.action(
+        title: String,
+        click: () -> Unit,
+    ) {
+        addView(
+            Button(this@HomeActivity).apply {
+                text = title
+                isAllCaps = false
+                setOnClickListener { click() }
+            },
+        )
+    }
 
-// Report ids are restricted to [A-Za-z0-9_-] by CrashReportStore, so they are safe in a route.
-fun reportRoute(reportId: String) = REPORT_ROUTE.replace("{$REPORT_ID_ARG}", reportId)
+    private fun LinearLayout.toggle(
+        title: String,
+        enabledNow: Boolean,
+        available: Boolean,
+        change: (Boolean) -> Unit,
+    ) {
+        addView(
+            Switch(this@HomeActivity).apply {
+                text = title
+                textSize = 17f
+                setTextColor(ink)
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(58)
+                isEnabled = available
+                isChecked = enabledNow
+                setOnClickListener {
+                    val next = isChecked
+                    isChecked = enabledNow
+                    change(next)
+                }
+            },
+        )
+    }
 
-private val topLevelRoutes = setOf(HOME_ROUTE, CONFIG_ROUTE)
-private val simRoutes = setOf(CONFIG_ROUTE, CONFIG_DUMP_ROUTE, CONFIG_EDIT_ROUTE)
-
-val NavBackStackEntry.subIdArg: Int get() = this.arguments?.getInt(SUB_ID_ARG, -1) ?: -1
-
-class HomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        HiddenApiBypass.addHiddenApiExemptions("L")
-        HiddenApiBypass.addHiddenApiExemptions("I")
-
-        setContent {
-            EnableVoLTETheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                ) {
-                    PixelIMSApp()
-                }
-            }
+        HiddenApiBypass.addHiddenApiExemptions("L", "I")
+        window.setDecorFitsSystemWindows(false)
+        body = column()
+        val scroll = ScrollView(this)
+        scroll.setBackgroundColor(Color.rgb(241, 245, 248))
+        scroll.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            view.setPadding(bars.left + dp(20), bars.top + dp(22), bars.right + dp(20), bars.bottom + dp(16))
+            insets
         }
-    }
-}
-
-@Suppress("ktlint:standard:function-naming")
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PixelIMSApp() {
-    val context = LocalContext.current
-    val navController = rememberNavController()
-    val carrierModer = CarrierModer(context)
-    val currentBackStackEntry by navController.currentBackStackEntryAsState()
-
-    var subscriptions by remember { mutableStateOf(listOf<SubscriptionInfo>()) }
-
-    // Whether `subscriptions` reflects a load done with Shizuku granted.
-    var subscriptionsLoaded by remember { mutableStateOf(false) }
-
-    // Initialised without side effects so that a SIM page restored by the navigation
-    // back stack is gated correctly on the very first frame.
-    var shizukuGranted by remember { mutableStateOf(isShizukuPermissionGranted()) }
-
-    fun onShizukuGranted() {
-        Log.d(dev.bluehouse.enablevolte.pages.TAG, "Shizuku granted")
-        shizukuGranted = true
-        subscriptions = carrierModer.subscriptions
-        subscriptionsLoaded = true
+        scroll.addView(body, ViewGroup.LayoutParams(-1, -2))
+        setContentView(scroll)
     }
 
-    fun loadApplication() {
-        try {
-            val shizukuStatus = checkShizukuPermission(0)
-            when (shizukuStatus) {
-                ShizukuStatus.GRANTED -> {
-                    onShizukuGranted()
-                }
-                ShizukuStatus.NOT_GRANTED -> {
-                    shizukuGranted = false
-                    subscriptionsLoaded = false
-                    Shizuku.addRequestPermissionResultListener { _, grantResult ->
-                        if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                            try {
-                                onShizukuGranted()
-                            } catch (_: IllegalStateException) {
-                            }
+    override fun onStart() {
+        super.onStart()
+        Shizuku.addBinderReceivedListenerSticky(received)
+        Shizuku.addBinderDeadListener(died)
+        Shizuku.addRequestPermissionResultListener(permission)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        render()
+    }
+
+    override fun onStop() {
+        Shizuku.removeBinderReceivedListener(received)
+        Shizuku.removeBinderDeadListener(died)
+        Shizuku.removeRequestPermissionResultListener(permission)
+        handler.removeCallbacksAndMessages(null)
+        super.onStop()
+    }
+
+    private fun render() {
+        if (isFinishing || isDestroyed) return
+        handler.removeCallbacks(refresh)
+        body.removeAllViews()
+        body.label("Pixel IMS Lite", 28, ink)
+        if (!isShizukuPermissionGranted()) {
+            card().apply {
+                label("需要 Shizuku 授权", 19, ink)
+                label("请先启动 Shizuku，再允许 Pixel IMS Lite 管理 SIM 卡配置。")
+                action("检查并授权") {
+                    runCatching {
+                        if (!Shizuku.pingBinder()) {
+                            message("请先启动 Shizuku")
+                        } else if (isShizukuPermissionGranted()) {
+                            render()
+                        } else {
+                            Shizuku.requestPermission(0)
                         }
-                    }
-                }
-                else -> {
-                    shizukuGranted = false
-                    subscriptionsLoaded = false
-                    subscriptions = listOf()
+                    }.onFailure { message("请在 Shizuku 中检查授权") }
                 }
             }
-        } catch (_: IllegalStateException) {
+            return
         }
+        body.label("Shizuku 已连接", 15, accent)
+        runCatching {
+            val sims = CarrierModer(this).subscriptions.sortedBy { it.simSlotIndex }
+            if (sims.isEmpty()) card().label("未发现已启用的 SIM 卡")
+            for (sim in sims) {
+                runCatching { showSim(sim) }.onFailure {
+                    card().label("SIM ${sim.simSlotIndex + 1} 读取失败 · " + it.javaClass.simpleName)
+                }
+            }
+        }.onFailure { card().label("读取 SIM 卡失败 · " + it.javaClass.simpleName) }
+        card().apply {
+            toggle("自动恢复配置", isReapplyEnabled(this@HomeActivity), true) {
+                setReapplyEnabled(this@HomeActivity, it)
+                render()
+            }
+            label("系统重启或运营商配置变化后，等待 Shizuku 可用再恢复。")
+        }
+        body.action("刷新状态") { render() }
+        body.label("开关显示运营商配置。实际联网及通话取决于套餐、覆盖和系统设置。", 13)
     }
 
-    OnLifecycleEvent { _, event ->
-        if (event == Lifecycle.Event.ON_CREATE) {
-            loadApplication()
-        }
-    }
-    val currentRoute = currentBackStackEntry?.destination?.route
-    val isTopLevel = currentRoute != null && currentRoute in topLevelRoutes
-    val currentSubId = currentBackStackEntry?.subIdArg
-
-    fun isSimAvailable(subId: Int): Boolean =
-        subId >= 0 &&
-            shizukuGranted &&
-            (!subscriptionsLoaded || subscriptions.any { it.subscriptionId == subId })
-
-    // A restored back stack can point at a SIM that no longer exists (removed SIM, or an
-    // invalid id). Once the subscription list is known, leave such pages for home.
-    LaunchedEffect(subscriptionsLoaded, subscriptions, currentRoute, currentSubId) {
-        if (currentRoute in simRoutes && currentSubId != null) {
-            val invalid =
-                currentSubId < 0 ||
-                    (subscriptionsLoaded && subscriptions.none { it.subscriptionId == currentSubId })
-            if (invalid) {
-                navController.popBackStack(HOME_ROUTE, inclusive = false)
+    private fun showSim(sim: SubscriptionInfo) {
+        val id = sim.subscriptionId
+        val mod = SubscriptionModer(applicationContext, id)
+        val current = mod.configSnapshot()
+        val status = ApplyResultTracker.statuses[id]
+        val busy = ApplyResultTracker.isApplying(id)
+        card().apply {
+            label("SIM ${sim.simSlotIndex + 1}   ${sim.displayName}", 19, ink)
+            if (current == null || current.isEmpty) {
+                label("暂时无法读取运营商配置，请稍后刷新")
+                return@apply
+            }
+            val ims = runCatching { mod.isIMSRegistered }.getOrNull()
+            label(
+                if (ims == true) {
+                    "IMS 已注册"
+                } else if (ims == false) {
+                    "IMS 未注册"
+                } else {
+                    "IMS 状态未知"
+                },
+                14,
+                accent,
+            )
+            val nrKey = CarrierConfigManager.KEY_CARRIER_NR_AVAILABILITIES_INT_ARRAY
+            val voiceKey = CarrierConfigManager.KEY_CARRIER_VOLTE_AVAILABLE_BOOL
+            val modes = current.getIntArray(nrKey)
+            toggle("5G  ·  SA + NSA", RadioPolicy.hasBoth(modes), !busy) { enable ->
+                confirm(sim, if (enable) "启用 5G" else "关闭 5G") {
+                    mod.updateCarrierConfig(nrKey, RadioPolicy.modes(enable))
+                }
+            }
+            if (modes != null && modes.isNotEmpty() && !RadioPolicy.hasBoth(modes)) label("当前仅启用了部分 5G 模式", 13)
+            toggle("VoLTE  ·  高清通话", current.getBoolean(voiceKey), !busy) { enable ->
+                confirm(sim, if (enable) "启用 VoLTE" else "关闭 VoLTE") {
+                    mod.updateCarrierConfig(voiceKey, enable)
+                    if (enable && ApplyResultTracker.statuses[id]?.applyState != ApplyState.FAILED) mod.restartIMSRegistration()
+                }
+            }
+            when (status?.applyState) {
+                ApplyState.APPLYING -> label("正在应用…")
+                ApplyState.FAILED -> label("应用失败 · ${status.error}", 14, Color.rgb(160, 40, 30))
+                ApplyState.APPLIED -> label(if (status.imsState == ImsCheckState.CHECKING) "正在检查 IMS 注册…" else "配置已写入", 14, accent)
+                null -> Unit
+            }
+            if (busy || status?.imsState == ImsCheckState.CHECKING) {
+                handler.removeCallbacks(refresh)
+                handler.postDelayed(refresh, 1800)
             }
         }
     }
 
-    @Composable
-    fun SimPage(
-        subId: Int,
-        content: @Composable () -> Unit,
+    private fun confirm(
+        sim: SubscriptionInfo,
+        title: String,
+        applyChange: () -> Unit,
     ) {
-        if (isSimAvailable(subId)) {
-            content()
-        } else {
-            Text(
-                stringResource(R.string.sim_page_unavailable),
-                modifier = Modifier.padding(16.dp),
-            )
-        }
+        AlertDialog
+            .Builder(this)
+            .setTitle(title)
+            .setMessage("仅修改 SIM ${sim.simSlotIndex + 1} 的配置。网络或通话可能短暂中断，请避开通话期间操作。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认") { _, _ ->
+                runCatching {
+                    val live = CarrierModer(this).subscriptions.firstOrNull { it.simSlotIndex == sim.simSlotIndex }
+                    check(live != null && live.subscriptionId == sim.subscriptionId && live.carrierId == sim.carrierId) { "SIM 卡已变化，请刷新" }
+                    applyChange()
+                }.onFailure { message(it.message ?: "配置失败") }
+                render()
+            }.show()
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        currentBackStackEntry?.destination?.label?.toString() ?: stringResource(R.string.app_name),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                },
-                navigationIcon = {
-                    if (currentRoute != null && !isTopLevel) {
-                        IconButton(onClick = {
-                            navController.popBackStack()
-                        }, colors = IconButtonDefaults.filledIconButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.navigate_back),
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    if (currentRoute == HOME_ROUTE) {
-                        IconButton(onClick = {
-                            loadApplication()
-                        }, colors = IconButtonDefaults.filledIconButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = stringResource(R.string.refresh),
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary),
-            )
-        },
-        bottomBar = {
-            if (isTopLevel) {
-                NavigationBar {
-                    val items =
-                        arrayListOf(
-                            Screen(HOME_ROUTE, stringResource(R.string.home), Icons.Filled.Home),
-                        )
-                    for (subscription in subscriptions) {
-                        items.add(
-                            Screen(
-                                configRoute(subscription.subscriptionId),
-                                subscription.uniqueName,
-                                Icons.Filled.Settings,
-                                subscription.subscriptionId,
-                            ),
-                        )
-                    }
-                    // The back stack may be restored onto a SIM page before the subscription
-                    // list is (re)loaded; keep a selectable tab for it in the meantime.
-                    if (currentRoute == CONFIG_ROUTE && currentSubId != null && items.none { it.subId == currentSubId }) {
-                        items.add(
-                            Screen(configRoute(currentSubId), stringResource(R.string.sim_config), Icons.Filled.Settings, currentSubId),
-                        )
-                    }
-
-                    items.forEach { screen ->
-                        val selected =
-                            if (screen.subId == null) {
-                                currentRoute == screen.route
-                            } else {
-                                currentRoute == CONFIG_ROUTE && currentSubId == screen.subId
-                            }
-                        NavigationBarItem(
-                            icon = { Icon(screen.icon, contentDescription = null) },
-                            label = {
-                                Text(screen.title)
-                            },
-                            selected = selected,
-                            onClick = {
-                                // Reselecting the current tab would pop and recreate the page.
-                                if (selected) return@NavigationBarItem
-                                navController.navigate(screen.route) {
-                                    // Pop up to the start destination of the graph to
-                                    // avoid building up a large stack of destinations
-                                    // on the back stack as users select items.
-                                    // State is not saved/restored here: every SIM page shares
-                                    // the single CONFIG_ROUTE destination, and saved state is
-                                    // keyed by destination, so restoring it could bring back
-                                    // another SIM's page.
-                                    popUpTo(navController.graph.findStartDestination().id)
-                                    // Avoid multiple copies of the same destination when
-                                    // reselecting the same item
-                                    launchSingleTop = true
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        },
-    ) { innerPadding ->
-        NavHost(navController, startDestination = HOME_ROUTE, Modifier.padding(innerPadding)) {
-            val subIdArguments = listOf(navArgument(SUB_ID_ARG) { type = NavType.IntType })
-            composable(HOME_ROUTE, context.resources.getString(R.string.home)) {
-                Home(navController)
-            }
-            composable(CONFIG_ROUTE, context.resources.getString(R.string.sim_config), subIdArguments) {
-                val subId = it.subIdArg
-                SimPage(subId) { Config(navController, subId) }
-            }
-            composable(CONFIG_DUMP_ROUTE, context.resources.getString(R.string.config_dump_viewer), subIdArguments) {
-                val subId = it.subIdArg
-                SimPage(subId) { DumpedConfig(context, subId) }
-            }
-            composable(CONFIG_EDIT_ROUTE, context.resources.getString(R.string.expert_mode), subIdArguments) {
-                val subId = it.subIdArg
-                SimPage(subId) { Editor(subId) }
-            }
-            composable(REPORTS_ROUTE, context.resources.getString(R.string.crash_reports)) {
-                CrashReportList(navController)
-            }
-            composable(
-                REPORT_ROUTE,
-                context.resources.getString(R.string.crash_report),
-                listOf(navArgument(REPORT_ID_ARG) { type = NavType.StringType }),
-            ) {
-                CrashReportDetail(navController, it.arguments?.getString(REPORT_ID_ARG).orEmpty())
-            }
-        }
-    }
-}
-
-@Suppress("ktlint:standard:function-naming")
-@Preview
-@Composable
-fun PixelIMSAppPreview() {
-    EnableVoLTETheme {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-            PixelIMSApp()
-        }
-    }
+    private fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 }

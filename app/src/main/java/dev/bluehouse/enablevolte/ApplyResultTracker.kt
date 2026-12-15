@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.compose.runtime.mutableStateMapOf
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -47,8 +46,8 @@ object ApplyResultTracker {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** Observed by Compose; written on the main thread only. */
-    val statuses = mutableStateMapOf<Int, ApplyStatus>()
+    /** Written on the main thread only. */
+    val statuses = mutableMapOf<Int, ApplyStatus>()
 
     // Written on the main thread; concurrent so isApplying() can be read from ConfigReapplier's thread.
     private val pendingApplies = ConcurrentHashMap<Int, Int>()

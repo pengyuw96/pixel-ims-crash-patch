@@ -1,4 +1,15 @@
+*.iml
+.DS_Store
+.cxx
+.externalNativeBuild
+.gradle
+.idea
+/build
+/captures
+/local.properties
+local.properties
 *.apk
 *.idsig
-*.apk.idsig
-.DS_Store
+*.jks
+*.keystore
+*.p12
